@@ -13,8 +13,6 @@
  * starts anew. So while the setting is Off, the 1 in its message (set 9, command 0x76, parameter 0xf001) is made a 0,
  * and so is what it tells the UI. Only a 1 is ever turned into a 0, never the reverse.
  *
- * Credit: the method is indimouse's. The olex_fcc mod (https://github.com/indimouse/tinkerglass/tree/main/mods/olex_fcc,
- * AGPL-3.0-or-later) found the lookup and the message and tried them on the goggles; this file is written anew after it.
  * A change applies when the drone reconnects.
  *
  * FCC transmit power exceeds CE limits: use it only where the local radio rules allow it.
@@ -32,8 +30,12 @@
 #include "fcc.h"
 
 #define EXPORT __attribute__((visibility("default")))
+#ifndef MARK_CARD                       /* overridden by the host test */
 #define MARK_CARD    "/mnt/media_rw/sdcard0/ham_cfg_support"
+#endif
+#ifndef MARK_FACTORY
 #define MARK_FACTORY "/factory_data/ham_cfg_support"
+#endif
 #define MAX_LINES 400                   /* logged per session */
 
 /* The message: command set 9, command 0x76 (set parameter), then the parameter's number and its value */
@@ -46,7 +48,8 @@
 enum { MODE_AUTO, MODE_OFF, MODE_ON };
 static const char *const NAMES[] = { "Auto", "Off", "On" };
 
-static const tg_host *H;                /* NULL before init: the hooks only pass through */
+static _Atomic(const tg_host *) g_host; /* NULL before init: the hooks only pass through */
+#define H atomic_load_explicit(&g_host, memory_order_relaxed)
 static atomic_int g_lines;
 
 #define SAY(...) do { if (atomic_fetch_add(&g_lines, 1) < MAX_LINES) TG_LOG(H, TG_INFO, __VA_ARGS__); } while (0)
@@ -63,6 +66,7 @@ static int mode(void) {
 static int real_access(const char *path, int amode) {
     static int (*real)(const char *, int);
     if (!real) real = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
+    if (!real) { errno = ENOSYS; return -1; }
     return real(path, amode);
 }
 
@@ -73,8 +77,10 @@ static int is_marker(const char *p) {
 /* 1 when answered here (*ret set), 0 to ask the real function */
 static int answer(const char *path, int *ret) {
     if (!H || !is_marker(path)) return 0;
+    const int saved = errno;            /* the settings read and the log must not leak into the caller's errno */
     const int m = mode();
     SAY("lookup %s: %s", path, NAMES[m]);
+    errno = saved;
     if (m == MODE_AUTO) return 0;
     *ret = m == MODE_ON ? 0 : -1;
     if (m == MODE_OFF) errno = ENOENT;
@@ -91,6 +97,7 @@ EXPORT int faccessat(int dirfd, const char *path, int amode, int flags) {
     int r;
     if (answer(path, &r)) return r;
     if (!real) real = (int (*)(int, const char *, int, int))dlsym(RTLD_NEXT, "faccessat");
+    if (!real) { errno = ENOSYS; return -1; }
     return real(dirfd, path, amode, flags);
 }
 
@@ -122,7 +129,7 @@ EXPORT int _Z17utilSendEventSynchhhhPvjS_Pjhj(uint8_t host, uint8_t index, uint8
     return r;
 }
 
-/* what the UI shows of it */
+/* What the UI shows of it. Assumed int (*)(int); not checked against the firmware. */
 EXPORT int DeviceVTAbilityHAMEnabled_Push(int on) {
     static int (*real)(int);
     if (!real) *(void **)&real = dlsym(RTLD_NEXT, "DeviceVTAbilityHAMEnabled_Push");
@@ -130,8 +137,8 @@ EXPORT int DeviceVTAbilityHAMEnabled_Push(int on) {
 }
 
 void fcc_init(const tg_host *host) {
-    H = host;
+    atomic_store_explicit(&g_host, host, memory_order_relaxed);
     if (!dlsym(RTLD_NEXT, SEND_EVENT))
-        TG_LOG(H, TG_WARN, "fcc: DJI's send function is not there: Off after On needs a goggles restart");
-    TG_LOG(H, TG_INFO, "fcc: ready, %s", NAMES[mode()]);
+        TG_LOG(host, TG_WARN, "fcc: DJI's send function is not found (yet): Off after On may need a goggles restart");
+    TG_LOG(host, TG_INFO, "fcc: ready, %s", NAMES[mode()]);
 }

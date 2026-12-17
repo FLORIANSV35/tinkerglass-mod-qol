@@ -15,12 +15,15 @@ const DIR = resolve(dirname(fileURLToPath(import.meta.url)));
 const SDK = resolve(DIR, "../../../device/sdk");
 const BIN = tmpDir("tg-qol-fcc-");
 
+// The preload and the test look for the markers here, not on the card
+const MARKS = [`-DMARK_CARD="${join(BIN, "card_ham_cfg_support")}"`, `-DMARK_FACTORY="${join(BIN, "factory_ham_cfg_support")}"`];
+
 before(() => {
   const lib = join(BIN, "libdji.so"), pre = join(BIN, "qol.so");
   execFileSync("cc", ["-shared", "-fPIC", "-O1", "-o", lib, join(DIR, "fcc_dji.c")]);
-  execFileSync("cc", ["-shared", "-fPIC", "-fvisibility=hidden", "-O1", "-Wall", "-Wextra", "-std=gnu11", "-U_FORTIFY_SOURCE", "-pthread",
+  execFileSync("cc", ["-shared", "-fPIC", "-fvisibility=hidden", "-O1", "-Wall", "-Wextra", "-std=gnu11", "-U_FORTIFY_SOURCE", "-pthread", ...MARKS,
     "-I", SDK, "-I", join(DIR, ".."), "-o", pre, join(DIR, "../qol.c"), join(DIR, "../fcc.c"), "-ldl"], { stdio: "inherit" });
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-D_GNU_SOURCE", "-I", SDK, "-o", join(BIN, "fcc_test"),
+  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-D_GNU_SOURCE", ...MARKS, "-I", SDK, "-o", join(BIN, "fcc_test"),
     join(DIR, "fcc_test.c"), lib, "-ldl", `-Wl,-rpath,${BIN}`], { stdio: "inherit" });
 });
 after(() => rmSync(BIN, { recursive: true, force: true }));

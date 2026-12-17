@@ -11,8 +11,9 @@
 #include <unistd.h>
 #include "tg.h"
 
-#define CARD "/mnt/media_rw/sdcard0/ham_cfg_support"
-#define FACTORY "/factory_data/ham_cfg_support"
+/* the marker paths the preload was built with (-DMARK_CARD / -DMARK_FACTORY, in a scratch directory) */
+#define CARD MARK_CARD
+#define FACTORY MARK_FACTORY
 
 extern uint8_t dji_last_value, dji_calls, dji_last_cmd;
 extern uint16_t dji_last_param;
@@ -63,6 +64,21 @@ static void lookups(void) {
     CHECK(access("/nonexistent/file", F_OK) == -1);
 }
 
+/* Auto follows the real files, at every lookup and every message */
+static void auto_follows_files(void) {
+    g_fcc = "Auto";
+    CHECK(sent(1) == 0 && DeviceVTAbilityHAMEnabled_Push(1) == 0);
+    int fd = open(CARD, O_CREAT | O_WRONLY, 0600);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+    CHECK(access(CARD, F_OK) == 0 && sent(1) == 1 && DeviceVTAbilityHAMEnabled_Push(1) == 1);
+    g_fcc = "Off";
+    CHECK(access(CARD, F_OK) == -1 && sent(1) == 0);        /* the file is still there, the setting wins */
+    CHECK(access(CARD, F_OK) == -1 && unlink(CARD) == 0);
+    g_fcc = "Auto";
+    CHECK(access(CARD, F_OK) == -1 && sent(1) == 0);
+}
+
 static void messages(void) {
     g_fcc = "Off";
     CHECK(sent(1) == 0);                        /* the 1 the stock UI still remembers */
@@ -103,7 +119,7 @@ int main(void) {
     /* before the init the hooks only pass through */
     CHECK(access(CARD, F_OK) == -1 && sent(1) == 1 && DeviceVTAbilityHAMEnabled_Push(1) == 1);
     CHECK(init(&host) == 0);
-    lookups(); messages(); what_the_ui_shows();
+    lookups(); messages(); auto_follows_files(); what_the_ui_shows();
     puts(fails ? "FAILED" : "ok");
     return fails != 0;
 }
